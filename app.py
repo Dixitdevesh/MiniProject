@@ -1,4 +1,5 @@
 import streamlit as st
+from pathlib import Path
 
 from src.config import APP_NAME, APP_VERSION, PAGE_ICON, DATABASE_PATH
 from src.database import (
@@ -27,8 +28,47 @@ from src.ui.pages import (
 )
 
 
-st.set_page_config(page_title=APP_NAME, page_icon=PAGE_ICON, layout="wide", initial_sidebar_state="expanded")
+st.set_page_config(page_title=APP_NAME, page_icon="", layout="wide", initial_sidebar_state="expanded")
 initialize_database(DATABASE_PATH)
+
+styles_path = Path(__file__).resolve().parent / "assets" / "styles.css"
+if styles_path.exists():
+    st.markdown(f"<style>{styles_path.read_text(encoding='utf-8')}</style>", unsafe_allow_html=True)
+
+st.sidebar.markdown('<div class="brand-mark">Wardrobe</div><div class="brand-sub">Personal stylist</div>', unsafe_allow_html=True)
+
+nav_items = [
+    "Overview",
+    "My Wardrobe",
+    "Add Clothing",
+    "Outfit Recommendations",
+    "Outfit History",
+    "Profile / Settings",
+]
+
+if "selected_page" not in st.session_state:
+    st.session_state["selected_page"] = "Overview"
+
+selected_page = st.sidebar.radio(
+    "Navigation",
+    nav_items,
+    index=nav_items.index(st.session_state["selected_page"]),
+    label_visibility="collapsed",
+)
+st.session_state["selected_page"] = selected_page
+
+route_map = {
+    "Overview": render_home,
+    "My Wardrobe": render_wardrobe,
+    "Add Clothing": render_upload,
+    "Outfit Recommendations": render_recommendations,
+    "Outfit History": render_feedback_history,
+    "Profile / Settings": render_auth,
+}
+route_map[selected_page]()
+st.stop()
+
+# Legacy route definitions retained below for backwards compatibility.
 
 st.title(f"{PAGE_ICON} {APP_NAME}")
 st.caption(f"Version {APP_VERSION} • Personalized clothing recommendations")
