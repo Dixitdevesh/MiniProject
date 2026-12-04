@@ -164,20 +164,33 @@ def get_wardrobe_items(db_path: Union[str, Path], user_id: Optional[int] = None)
         connection.close()
 
 
-def get_wardrobe_item(db_path: Union[str, Path], item_id: int) -> Optional[Dict[str, Any]]:
-    """Return one wardrobe item by id."""
+def get_wardrobe_item(
+    db_path: Union[str, Path], item_id: int, user_id: Optional[int] = None
+) -> Optional[Dict[str, Any]]:
+    """Return one wardrobe item, optionally restricted to an authenticated user."""
     connection = connect_database(db_path)
     try:
-        row = connection.execute(
-            "SELECT * FROM wardrobe_items WHERE id = ?", (item_id,)
-        ).fetchone()
+        if user_id is None:
+            row = connection.execute(
+                "SELECT * FROM wardrobe_items WHERE id = ?", (item_id,)
+            ).fetchone()
+        else:
+            row = connection.execute(
+                "SELECT * FROM wardrobe_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            ).fetchone()
         return dict(row) if row else None
     finally:
         connection.close()
 
 
-def update_wardrobe_item(db_path: Union[str, Path], item_id: int, changes: Dict[str, Any]) -> bool:
-    """Update allowed clothing fields for one item."""
+def update_wardrobe_item(
+    db_path: Union[str, Path],
+    item_id: int,
+    changes: Dict[str, Any],
+    user_id: Optional[int] = None,
+) -> bool:
+    """Update allowed clothing fields for one item, optionally with owner scope."""
     allowed = {
         "name", "category", "dominant_color", "fabric", "season", "occasion",
         "image_path", "embedding_json", "texture_features_json",
@@ -187,25 +200,40 @@ def update_wardrobe_item(db_path: Union[str, Path], item_id: int, changes: Dict[
         return False
 
     set_sql = ", ".join(f"{key} = ?" for key in updates)
-    values = list(updates.values()) + [item_id]
-
+    values = list(updates.values())
     connection = connect_database(db_path)
     try:
-        cursor = connection.execute(
-            f"UPDATE wardrobe_items SET {set_sql}, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-            values,
-        )
+        if user_id is None:
+            values.append(item_id)
+            cursor = connection.execute(
+                f"UPDATE wardrobe_items SET {set_sql}, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                values,
+            )
+        else:
+            values.extend([item_id, user_id])
+            cursor = connection.execute(
+                f"UPDATE wardrobe_items SET {set_sql}, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND user_id = ?",
+                values,
+            )
         connection.commit()
         return cursor.rowcount > 0
     finally:
         connection.close()
 
 
-def delete_wardrobe_item(db_path: Union[str, Path], item_id: int) -> bool:
-    """Delete one wardrobe item by id."""
+def delete_wardrobe_item(
+    db_path: Union[str, Path], item_id: int, user_id: Optional[int] = None
+) -> bool:
+    """Delete one wardrobe item, optionally with authenticated-owner scope."""
     connection = connect_database(db_path)
     try:
-        cursor = connection.execute("DELETE FROM wardrobe_items WHERE id = ?", (item_id,))
+        if user_id is None:
+            cursor = connection.execute("DELETE FROM wardrobe_items WHERE id = ?", (item_id,))
+        else:
+            cursor = connection.execute(
+                "DELETE FROM wardrobe_items WHERE id = ? AND user_id = ?",
+                (item_id, user_id),
+            )
         connection.commit()
         return cursor.rowcount > 0
     finally:

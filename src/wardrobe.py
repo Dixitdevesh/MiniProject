@@ -81,19 +81,32 @@ def list_clothing_items(db_path: Union[str, Path] = DATABASE_PATH, user_id: Opti
     return get_wardrobe_items(db_path, user_id)
 
 
-def get_clothing_item(item_id: int, db_path: Union[str, Path] = DATABASE_PATH) -> Optional[Dict[str, Any]]:
-    """Return a wardrobe item by id."""
+def get_clothing_item(
+    item_id: int,
+    db_path: Union[str, Path] = DATABASE_PATH,
+    user_id: Optional[int] = None,
+) -> Optional[Dict[str, Any]]:
+    """Return one wardrobe item, optionally restricted to an owner."""
     initialize_database(db_path)
-    return get_wardrobe_item(db_path, item_id)
+    return get_wardrobe_item(db_path, item_id, user_id)
 
 
-def update_clothing_item(item_id: int, changes: Dict[str, Any], db_path: Union[str, Path] = DATABASE_PATH) -> bool:
-    """Update editable clothing information."""
+def update_clothing_item(
+    item_id: int,
+    changes: Dict[str, Any],
+    db_path: Union[str, Path] = DATABASE_PATH,
+    user_id: Optional[int] = None,
+) -> bool:
+    """Update editable clothing information with optional owner scope."""
     initialize_database(db_path)
-    return update_wardrobe_item(db_path, item_id, changes)
+    return update_wardrobe_item(db_path, item_id, changes, user_id)
 
 
-def delete_clothing_item(item_id: int, db_path: Union[str, Path] = DATABASE_PATH) -> bool:
-    """Delete a clothing item and leave image deletion as an optional UI policy."""
+def delete_clothing_item(
+    item_id: int,
+    db_path: Union[str, Path] = DATABASE_PATH,
+    user_id: Optional[int] = None,
+) -> bool:
+    """Delete a clothing item with optional owner scope."""
     initialize_database(db_path)
-    return delete_wardrobe_item(db_path, item_id)
+    return delete_wardrobe_item(db_path, item_id, user_id)

@@ -24,9 +24,17 @@ from src.weather import WeatherAPIError, fetch_current_weather, manual_weather, 
 
 def get_current_user_id() -> int:
     user = st.session_state.get("current_user")
-    if user:
-        return int(user["id"])
-    return get_or_create_default_user(DATABASE_PATH)
+    if not user:
+        # Streamlit is also used in bare mode by import tests. The app entry gate
+        # prevents this fallback in every real browser session.
+        try:
+            from streamlit.runtime.scriptrunner import get_script_run_ctx
+            if get_script_run_ctx() is None:
+                return get_or_create_default_user(DATABASE_PATH)
+        except Exception:
+            pass
+        raise RuntimeError("Authentication required.")
+    return int(user["id"])
 
 
 def render_home() -> None:
@@ -112,10 +120,8 @@ def render_auth() -> None:
                     st.error("Passwords do not match.")
                 else:
                     try:
-                        user = register_user(name, email, password, DATABASE_PATH)
-                        st.session_state["current_user"] = user
-                        st.success("Account created.")
-                        st.rerun()
+                        register_user(name, email, password, DATABASE_PATH)
+                        st.success("Account created. Please sign in with your new credentials.")
                     except ValueError as exc:
                         st.error(str(exc))
     if st.session_state.get("current_user"):
@@ -214,11 +220,16 @@ def render_wardrobe() -> None:
         season = c2.text_input("Season", value=selected["season"] or "")
         occasion = c3.text_input("Occasion", value=selected["occasion"] or "")
         if st.button("Save changes", type="primary"):
-            update_clothing_item(selected_id, {"name": name.strip(), "category": category_value.strip(), "fabric": fabric.strip(), "season": season.strip(), "occasion": occasion.strip()}, DATABASE_PATH)
+            update_clothing_item(
+                selected_id,
+                {"name": name.strip(), "category": category_value.strip(), "fabric": fabric.strip(), "season": season.strip(), "occasion": occasion.strip()},
+                DATABASE_PATH,
+                get_current_user_id(),
+            )
             st.success("Piece updated.")
             st.rerun()
     elif st.button("Delete selected item", type="primary"):
-        delete_clothing_item(selected_id, DATABASE_PATH)
+        delete_clothing_item(selected_id, DATABASE_PATH, get_current_user_id())
         st.success("Piece removed.")
         st.rerun()
 

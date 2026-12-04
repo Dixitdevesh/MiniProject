@@ -35,7 +35,26 @@ styles_path = Path(__file__).resolve().parent / "assets" / "styles.css"
 if styles_path.exists():
     st.markdown(f"<style>{styles_path.read_text(encoding='utf-8')}</style>", unsafe_allow_html=True)
 
-st.sidebar.markdown('<div class="brand-mark">Wardrobe</div><div class="brand-sub">Personal stylist</div>', unsafe_allow_html=True)
+# Authentication is the entry gate. Streamlit reruns do not bypass this check.
+if "current_user" not in st.session_state:
+    st.session_state["current_user"] = None
+
+if not st.session_state.get("current_user"):
+    render_auth()
+    st.stop()
+
+authenticated_user = st.session_state.get("current_user")
+if authenticated_user:
+    st.sidebar.markdown('<div class="brand-mark">Wardrobe</div><div class="brand-sub">Personal stylist</div>', unsafe_allow_html=True)
+    with st.sidebar:
+        current_user = st.session_state["current_user"]
+        st.caption(f"Signed in as {current_user['name']}")
+        if st.button("Sign out", type="secondary", use_container_width=True):
+            for key in list(st.session_state.keys()):
+                if key not in {"selected_page"}:
+                    st.session_state.pop(key, None)
+            st.session_state["selected_page"] = "Overview"
+            st.rerun()
 
 nav_items = [
     "Overview",
@@ -65,7 +84,8 @@ route_map = {
     "Outfit History": render_feedback_history,
     "Profile / Settings": render_auth,
 }
-route_map[selected_page]()
+if authenticated_user:
+    route_map[selected_page]()
 st.stop()
 
 # Legacy route definitions retained below for backwards compatibility.
