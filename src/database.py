@@ -2,16 +2,152 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import sqlite3
+import urllib.error
+import urllib.request
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Union
+from typing import Any, Dict, List, Optional, Sequence, Set, Union
 
-from src.config import DATABASE_PATH
+from src.config import DATABASE_PATH, TURSO_AUTH_TOKEN, TURSO_DATABASE_URL
 
 
-def connect_database(db_path: Union[str, Path] = DATABASE_PATH) -> sqlite3.Connection:
-    """Open a SQLite connection and enable named column access."""
+def _encode_hrana_arg(value: Any) -> Dict[str, Any]:
+    if value is None:
+        return {"type": "null"}
+    if isinstance(value, bool):
+        return {"type": "integer", "value": str(int(value))}
+    if isinstance(value, int):
+        return {"type": "integer", "value": str(value)}
+    if isinstance(value, float):
+        return {"type": "float", "value": value}
+    if isinstance(value, (bytes, bytearray)):
+        return {"type": "blob", "base64": base64.b64encode(bytes(value)).decode("ascii")}
+    return {"type": "text", "value": str(value)}
+
+
+def _decode_hrana_cell(cell: Dict[str, Any]) -> Any:
+    cell_type = cell.get("type")
+    if cell_type == "null":
+        return None
+    if cell_type == "integer":
+        return int(cell["value"])
+    if cell_type == "float":
+        return float(cell["value"])
+    if cell_type == "blob":
+        return base64.b64decode(cell["base64"])
+    return cell.get("value")
+
+
+class _TursoCursor:
+    """Minimal DB-API-like cursor backed by Turso Hrana HTTP v2 results."""
+
+    def __init__(self, rows: List[Dict[str, Any]], rowcount: int, lastrowid: Optional[int]) -> None:
+        self._rows = rows
+        self._index = 0
+        self.rowcount = rowcount
+        self.lastrowid = lastrowid if lastrowid is not None else 0
+
+    def fetchone(self) -> Optional[Dict[str, Any]]:
+        if self._index >= len(self._rows):
+            return None
+        row = self._rows[self._index]
+        self._index += 1
+        return row
+
+    def fetchall(self) -> List[Dict[str, Any]]:
+        remaining = self._rows[self._index :]
+        self._index = len(self._rows)
+        return remaining
+
+
+class _TursoConnection:
+    """Minimal sqlite3-compatible connection wrapper for Turso over Hrana HTTP v2."""
+
+    def __init__(self, url: str, auth_token: str, timeout: int = 15) -> None:
+        http_url = url.strip()
+        if http_url.startswith("libsql://"):
+            http_url = "https://" + http_url[len("libsql://") :]
+        self._pipeline_url = http_url.rstrip("/") + "/v2/pipeline"
+        self._auth_token = auth_token.strip()
+        self._timeout = timeout
+
+    def execute(self, sql: str, params: Sequence[Any] = ()) -> _TursoCursor:
+        stmt: Dict[str, Any] = {"sql": sql}
+        if params:
+            stmt["args"] = [_encode_hrana_arg(p) for p in params]
+
+        payload = json.dumps(
+            {
+                "requests": [
+                    {"type": "execute", "stmt": stmt},
+                    {"type": "close"},
+                ]
+            }
+        ).encode("utf-8")
+
+        req = urllib.request.Request(
+            self._pipeline_url,
+            data=payload,
+            headers={
+                "Authorization": f"Bearer {self._auth_token}",
+                "Content-Type": "application/json",
+                "User-Agent": "MLMP-Turso/1.0",
+            },
+            method="POST",
+        )
+
+        try:
+            with urllib.request.urlopen(req, timeout=self._timeout) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode("utf-8", errors="replace")
+            raise RuntimeError(f"Turso HTTP {exc.code}: {body}") from exc
+
+        results = data.get("results") or []
+        if not results:
+            raise RuntimeError("Turso returned an empty pipeline response.")
+
+        first = results[0]
+        if first.get("type") == "error":
+            err = first.get("error") or {}
+            raise sqlite3.OperationalError(err.get("message", "Turso query error"))
+
+        result = (first.get("response") or {}).get("result") or {}
+        cols = [col.get("name", f"col_{idx}") for idx, col in enumerate(result.get("cols") or [])]
+        raw_rows = result.get("rows") or []
+        parsed_rows = [
+            {cols[idx]: _decode_hrana_cell(cell) for idx, cell in enumerate(row)}
+            for row in raw_rows
+        ]
+        last_id = result.get("last_insert_rowid")
+        return _TursoCursor(
+            rows=parsed_rows,
+            rowcount=int(result.get("affected_row_count") or 0),
+            lastrowid=int(last_id) if last_id is not None else None,
+        )
+
+    def commit(self) -> None:
+        return None
+
+    def close(self) -> None:
+        return None
+
+
+def connect_database(db_path: Union[str, Path] = DATABASE_PATH) -> Union[sqlite3.Connection, _TursoConnection]:
+    """Open a Turso remote connection (when configured) or a local SQLite connection."""
+    db_str = str(db_path)
+    if db_str.startswith(("libsql://", "https://")) and TURSO_AUTH_TOKEN:
+        conn = _TursoConnection(db_str, TURSO_AUTH_TOKEN)
+        conn.execute("PRAGMA foreign_keys = ON")
+        return conn
+
+    if TURSO_DATABASE_URL and TURSO_AUTH_TOKEN and db_str == str(DATABASE_PATH):
+        conn = _TursoConnection(TURSO_DATABASE_URL, TURSO_AUTH_TOKEN)
+        conn.execute("PRAGMA foreign_keys = ON")
+        return conn
+
     path = Path(db_path)
     path.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(str(path))
